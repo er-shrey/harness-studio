@@ -1,6 +1,7 @@
 import yaml from 'js-yaml'
 import { CATALOG } from './connectors'
-import type { Attachment, Connector, FlowEdge, Project, SkillData, SkillNode } from './types'
+import type { Attachment, Connector, FlowEdge, FlowEdgeData, Project, SkillData, SkillNode } from './types'
+import { DEFAULT_MODEL, parseModel } from './models'
 
 /** A text file from the picked folder, with a '/'-separated path relative to that folder. */
 export type InFile = { path: string; content: string }
@@ -147,6 +148,8 @@ type Unit = {
   path: string
   /** Folder whose other files belong to this unit (skills only). */
   ownDir?: string
+  /** Model named in the frontmatter, if it is one we know. */
+  model?: string
 }
 
 const MAX_ATTACHMENT = 200_000
@@ -221,7 +224,7 @@ function findLinks(units: Unit[], plugin: string): FlowEdge[] {
 
 // ---------- layout ----------
 
-const COL = 340
+const COL = 440
 const ROW = 150
 /** Columns per band: longer flows wrap onto a new band below, like lines of text. */
 const MAX_COLS = 5
@@ -316,7 +319,7 @@ function fromExportedSkill(skillPath: string, text: string, byPath: Map<string, 
   const heads = [...body.matchAll(STEP_HEAD)]
   const byLabel = new Map(connectors.map((c) => [c.label, c.id]))
   const nodes: SkillNode[] = []
-  const pending: { from: string; to: number; condition: string; ref?: boolean }[] = []
+  const pending: { from: string; to: number; condition: string; ref?: boolean; label?: string; twoWay?: boolean }[] = []
 
   heads.forEach((h, i) => {
     const start = h.index! + h[0].length
@@ -329,7 +332,7 @@ function fromExportedSkill(skillPath: string, text: string, byPath: Map<string, 
       description = desc[1].trim()
       rest = rest.slice(desc[0].length).trim()
     }
-    const cut = rest.search(/^\*\*(References for this step|Connectors|Uses|Next):\*\*/m)
+    const cut = rest.search(/^\*\*(Model|Standalone skill|References for this step|Connectors|Uses|Next):\*\*/m)
     const instructions = (cut >= 0 ? rest.slice(0, cut) : rest).trim().replace(/^_No instructions written yet\._$/, '')
     const tail = cut >= 0 ? rest.slice(cut) : ''
 
@@ -339,6 +342,9 @@ function fromExportedSkill(skillPath: string, text: string, byPath: Map<string, 
       const f = byPath.get(normalise(join(root, m[1])))
       if (f) attachments.push({ id: `a-${id}-${attachments.length}`, name: basename(f.path), content: f.content })
     }
+    // Only a non-default model is stored, so steps from before models existed round-trip unchanged.
+    const model = parseModel(tail.match(/^\*\*Model:\*\* (.+)$/m)?.[1])
+    const standalone = /^\*\*Standalone skill:\*\*/m.test(tail)
     const connLine = tail.match(/^\*\*Connectors:\*\* (.+)$/m)?.[1] ?? ''
     const connectorIds = connLine
       .split(',')
@@ -349,14 +355,29 @@ function fromExportedSkill(skillPath: string, text: string, byPath: Map<string, 
     const uses = tail.match(/\*\*Uses:\*\*([\s\S]*?)(?=\n\*\*|$)/)?.[1] ?? ''
     for (const m of uses.matchAll(/^- Step (\d+)/gm)) pending.push({ from: id, to: Number(m[1]), condition: '', ref: true })
     const next = tail.match(/\*\*Next:\*\*([\s\S]*)$/)?.[1] ?? ''
-    for (const m of next.matchAll(/^- (?:If (.+?)|\*Always\*) → Step (\d+)/gm))
-      pending.push({ from: id, to: Number(m[2]), condition: m[1]?.trim() ?? '' })
+    for (const line of next.split('\n')) {
+      const m = line.match(/^- (?:If (.+?)|\*Always\*) ([→⇄]) Step (\d+)/)
+      // A two-way link is listed at both ends; the far end's copy is marked "back".
+      if (!m || line.endsWith(' · back over the two-way link')) continue
+      const label = line.match(/ · \*(.+?)\*(?: · back over the two-way link)?$/)?.[1]
+      pending.push({ from: id, to: Number(m[3]), condition: m[1]?.trim() ?? '', label, twoWay: m[2] === '⇄' })
+    }
 
     nodes.push({
       id,
       type: 'skill',
       position: { x: 0, y: 0 },
-      data: { name: h[2].trim(), description, instructions, attachments, connectorIds, origin: 'step', sourcePath: skillPath },
+      data: {
+        name: h[2].trim(),
+        description,
+        instructions,
+        attachments,
+        connectorIds,
+        origin: 'step',
+        sourcePath: skillPath,
+        ...(model && model !== DEFAULT_MODEL ? { model } : {}),
+        ...(standalone ? { standalone } : {}),
+      },
     })
   })
 
@@ -367,7 +388,13 @@ function fromExportedSkill(skillPath: string, text: string, byPath: Map<string, 
       source: p.from,
       target: `s-${p.to}`,
       type: 'condition',
-      data: p.ref ? { condition: '', kind: 'ref' } : { condition: p.condition },
+      data: p.ref
+        ? { condition: '', kind: 'ref' }
+        : ({
+            condition: p.condition,
+            ...(p.label ? { label: p.label } : {}),
+            ...(p.twoWay ? { twoWay: true } : {}),
+          } satisfies FlowEdgeData),
     }))
 
   // Exported steps were never tagged by origin, so drop the tag to keep the round trip exact.
@@ -433,8 +460,11 @@ export function importFiles(all: InFile[], folderName: string): ImportResult {
   }
 
   // 2. A SKILL.md exported by Harness Studio, without its harness.json.
-  const topSkill = shallowest((p) => basename(p) === 'SKILL.md')
-  if (topSkill && isExportedSkill(parseFrontmatter(topSkill.content).body)) {
+  // Standalone skills sit next to the workflow folder, so look for the one with steps.
+  const topSkill = files
+    .filter((f) => basename(f.path) === 'SKILL.md' && isExportedSkill(parseFrontmatter(f.content).body))
+    .sort((a, b) => depth(a.path) - depth(b.path))[0]
+  if (topSkill) {
     notes.push(`Rebuilt the steps from ${topSkill.path}.`)
     return { project: fromExportedSkill(topSkill.path, topSkill.content, byPath, [...defined.values()]), notes }
   }
@@ -477,6 +507,7 @@ export function importFiles(all: InFile[], folderName: string): ImportResult {
       body,
       toolsText: str(meta.tools) + ' ' + str(meta['allowed-tools']),
       path: f.path,
+      model: parseModel(meta.model),
       ownDir: isSkill ? dirname(f.path) : undefined,
     })
   }
@@ -494,6 +525,7 @@ export function importFiles(all: InFile[], folderName: string): ImportResult {
         body,
         toolsText: str(meta.tools),
         path: f.path,
+        model: parseModel(meta.model),
       })
     }
   }
@@ -569,6 +601,7 @@ export function importFiles(all: InFile[], folderName: string): ImportResult {
       connectorIds: nodeConnectors.get(u.id) ?? [],
       origin: u.origin,
       sourcePath: u.path,
+      ...(u.model ? { model: u.model } : {}),
     },
   }))
 

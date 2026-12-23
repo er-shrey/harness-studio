@@ -1,19 +1,31 @@
 # Harness Studio
 
 A visual designer for Claude Code workflow skills. Drop skills on a canvas, link them with
-plain-language conditions, attach the reference files and MCP connectors each step needs,
-dry-run the flow, then export a ready-to-install skill bundle.
+labelled one-way or two-way arrows and plain-language conditions, pick the Claude model each
+step runs on, attach the reference files and MCP connectors it needs, dry-run the flow, then
+export a ready-to-install skill bundle. Runs in the browser or as a desktop app.
 
-![The editor: saved workflows on the left, the flow on the canvas, the selected skill's instructions, files and connectors on the right](docs/screenshots/editor.png)
+![The editor: saved workflows on the left, the flow on the canvas, the selected skill's model, standalone toggle, instructions, files and connectors on the right](docs/screenshots/editor.png)
 
 ## Run
+
+In the browser:
 
 ```bash
 npm install
 npm run dev
 ```
 
-Everything runs in the browser. There is no backend and nothing is sent anywhere.
+As a desktop app (Electron):
+
+```bash
+npm run desktop:dev    # live-reloading desktop window
+npm run desktop        # build, then open the desktop app
+npm run desktop:dist   # build an installer into release/ (.dmg and .zip on macOS)
+```
+
+The macOS build is unsigned, so the first time you open it, right-click the app and choose
+**Open**. There is no backend and nothing is sent anywhere.
 
 ## Tour
 
@@ -23,23 +35,34 @@ Everything runs in the browser. There is no backend and nothing is sent anywhere
 - Drag from a skill's right dot to another skill to link them.
 - Select a skill to write its instructions, attach `.md` / `.yaml` / `.txt` / `.json` files, and
   attach MCP connectors.
+- Each skill has a **Model** (Opus 5.5 by default, or Fable 5.2, Sonnet 5.5, Haiku 5.5), shown
+  on its card. Put low-thinking steps on a smaller model; the generated skill runs those steps
+  in a subagent on that model.
+- Tick **Also export as its own skill** to get a separate `SKILL.md` for that step, so it can
+  also be run on its own (`/its-name`).
 - Remove the selected skill or link with its Delete button, the ✕ on the canvas, or the
   Delete / Backspace key. Deleting a skill that has content asks first.
 - **Tidy layout** (under the zoom controls, or in the File menu) lays the graph out left to right
   and wraps long flows into rows of five.
 
-### Route with plain-language conditions
+### Label and route links
 
-Click a link's label to say when the flow should take it. Claude checks the condition against what
-the previous step found. A link with no condition always runs.
+Click a link's label to edit it:
 
-![Editing the condition on the link from Slack messages to PR review](docs/screenshots/condition.png)
+- **What it does**, shown on the arrow (for example "passes the PR link").
+- **One-way or two-way.** A two-way link has arrowheads at both ends and either skill can hand
+  off to the other, such as a review that goes back for fixes. **Swap** flips a one-way link.
+- **Continue only if…**, a plain-language condition Claude checks against what the previous
+  step found. A link with no condition always runs.
+
+![Editing a two-way link between PR review and Post summary](docs/screenshots/link.png)
 
 ### Dry-run it
 
 **Simulate** walks the flow from its start skills, or from the selected one. The active skill
-pulses, a dot travels along each link, and with "Ask me at each condition" on it stops at every
-condition for a Yes or No. Skipped links turn dashed and the log records the path taken.
+pulses, a dot travels along each link (backwards over a two-way link), and with "Ask me at each
+condition" on it stops at every condition for a Yes or No. Skipped links turn dashed and the log
+records the path taken, with each step's model.
 
 ![A simulation in dark mode: one branch taken, the other skipped, with the run log](docs/screenshots/simulate-dark.png)
 
@@ -63,11 +86,18 @@ is edited as YAML, and `.mcp.json` or `connectors.yaml` can be downloaded on the
   .mcp.json                connectors in Claude Code's format
   connectors.yaml          the same, as YAML
   harness.json             reopen this graph in Harness Studio
+<standalone-skill>/        one folder per skill marked "export as its own skill"
+  SKILL.md                 that step alone, with model: in its frontmatter
+  references/…
 ```
 
-Unzip it into `~/.claude/skills/` (personal) or `.claude/skills/` in a repo.
+Unzip it into `~/.claude/skills/` (personal) or `.claude/skills/` in a repo. Each step in the
+workflow's `SKILL.md` names its model, two-way links are marked ⇄, and link labels say what
+each hand-off carries.
 
 ![The Generate skill dialog: bundle contents and the SKILL.md preview](docs/screenshots/export.png)
+
+![Previewing the standalone PR review skill's own SKILL.md](docs/screenshots/export-standalone.png)
 
 ### Import existing skills
 
@@ -94,13 +124,15 @@ duplicate, ✕ to delete, **+ New** to start one. Names are kept unique.
 
 ## Where your work is saved
 
-Workflows autosave to IndexedDB in this browser, and the last one you had open reopens next time.
-The data stays in this browser profile, so use **File → Save harness.json** to move a workflow to
-another browser or keep a copy elsewhere.
+Workflows autosave to IndexedDB, and the last one you had open reopens next time. The browser
+and the desktop app keep separate stores, so use **File → Save harness.json** and **Open
+harness.json…** to move a workflow between them or keep a copy elsewhere.
 
 All persistence goes through the `WorkflowStorage` interface in `src/storage.ts`, so a local or
 hosted backend can replace IndexedDB later without UI changes.
 
 ## Stack
 
-Vite, React, TypeScript, [React Flow](https://reactflow.dev), Zustand, JSZip, js-yaml.
+Vite, React, TypeScript, [React Flow](https://reactflow.dev), Zustand, JSZip, js-yaml, and
+Electron for the desktop app (`electron/main.cjs` serves the built `dist/` over a private
+`app://` scheme).

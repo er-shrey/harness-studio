@@ -15,7 +15,7 @@ export function exampleProject(): Project {
       {
         id: 's-slack',
         type: 'skill',
-        position: { x: 60, y: 140 },
+        position: { x: 60, y: 160 },
         data: {
           name: 'Slack messages',
           description: 'Read recent Slack messages that mention me.',
@@ -30,12 +30,13 @@ export function exampleProject(): Project {
             },
           ],
           connectorIds: ['slack'],
+          model: 'claude-haiku-5-5',
         },
       },
       {
         id: 's-review',
         type: 'skill',
-        position: { x: 420, y: 60 },
+        position: { x: 540, y: 40 },
         data: {
           name: 'PR review',
           description: 'Review the pull request against our review checklist.',
@@ -55,12 +56,14 @@ export function exampleProject(): Project {
             },
           ],
           connectorIds: ['github'],
+          model: 'claude-opus-5-5',
+          standalone: true,
         },
       },
       {
         id: 's-reply',
         type: 'skill',
-        position: { x: 780, y: 140 },
+        position: { x: 1020, y: 160 },
         data: {
           name: 'Post summary',
           description: 'Reply in the Slack thread with the review summary.',
@@ -68,18 +71,20 @@ export function exampleProject(): Project {
             'Draft a reply in the original Slack thread with the verdict and the top findings. Show me the draft and wait for my OK before sending.',
           attachments: [],
           connectorIds: ['slack'],
+          model: 'claude-sonnet-5-5',
         },
       },
       {
         id: 's-ignore',
         type: 'skill',
-        position: { x: 420, y: 300 },
+        position: { x: 540, y: 320 },
         data: {
           name: 'Log and skip',
           description: 'Note the message so it is not picked up again.',
           instructions: 'Add the message link to the "seen" list in the run summary and move on.',
           attachments: [],
           connectorIds: [],
+          model: 'claude-haiku-5-5',
         },
       },
     ],
@@ -89,16 +94,22 @@ export function exampleProject(): Project {
         source: 's-slack',
         target: 's-review',
         type: 'condition',
-        data: { condition: 'the message links a pull request and tags me' },
+        data: { condition: 'the message links a pull request and tags me', label: 'passes the PR link' },
       },
       {
         id: 'e-2',
         source: 's-slack',
         target: 's-ignore',
         type: 'condition',
-        data: { condition: 'the message is not about a pull request' },
+        data: { condition: 'the message is not about a pull request', label: 'passes the message link' },
       },
-      { id: 'e-3', source: 's-review', target: 's-reply', type: 'condition', data: { condition: '' } },
+      {
+        id: 'e-3',
+        source: 's-review',
+        target: 's-reply',
+        type: 'condition',
+        data: { condition: '', label: 'sends the verdict and findings' },
+      },
     ],
   }
 }

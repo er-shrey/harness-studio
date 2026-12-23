@@ -1,4 +1,5 @@
 import { useStore } from './store'
+import { modelOf } from './models'
 
 /** Dry-run the flow on the canvas: walk from the start skills, pausing on each condition. */
 
@@ -27,6 +28,10 @@ export async function runSimulation(startId?: string) {
   const sim = () => useStore.getState().sim
   const log = (line: string) => setSim({ log: [...sim().log, line] })
   const name = (id: string) => nodes.find((n) => n.id === id)?.data.name ?? id
+  const model = (id: string) => {
+    const n = nodes.find((x) => x.id === id)
+    return n ? modelOf(n.data).label : ''
+  }
 
   const starts = startId
     ? [startId]
@@ -48,29 +53,43 @@ export async function runSimulation(startId?: string) {
     }
     visited.add(id)
     setSim({ activeNodeId: id, activeEdgeId: null, visitedNodes: [...visited] })
-    log(`▶ ${name(id)}`)
+    log(`▶ ${name(id)} · ${model(id)}`)
     await sleep(900)
 
-    for (const e of edges.filter((e) => e.source === id)) {
+    // Outgoing links, plus two-way links walked back from their target.
+    const outs = edges.flatMap((e) =>
+      e.source === id
+        ? [{ e, to: e.target, reverse: false }]
+        : e.target === id && e.data?.twoWay
+          ? [{ e, to: e.source, reverse: true }]
+          : [],
+    )
+    for (const { e, to, reverse } of outs) {
       if (!live()) return
+      // A skill that already ran isn't run again in the dry run, so don't ask about the way back to it.
+      if (visited.has(to)) {
+        if (!reverse) log(`  ↺ ${name(to)} already ran; not looping again in the dry run`)
+        continue
+      }
       const condition = e.data?.condition?.trim()
+      const does = e.data?.label?.trim()
       let pass = true
       if (condition && sim().mode === 'ask') {
-        setSim({ askingEdgeId: e.id })
+        setSim({ askingEdgeId: e.id, reverse })
         pass = await new Promise<boolean>((resolve) => (pendingAnswer = resolve))
         if (!live()) return
         setSim({ askingEdgeId: null })
       }
       if (!pass) {
         setSim({ skippedEdges: [...sim().skippedEdges, e.id] })
-        log(`  ✗ skipped ${name(e.target)}: “${condition}” did not hold`)
+        log(`  ✗ skipped ${name(to)}: “${condition}” did not hold`)
         continue
       }
-      log(`  ✓ ${condition ? `“${condition}”` : 'always'} → ${name(e.target)}`)
-      setSim({ activeEdgeId: e.id })
+      log(`  ✓ ${condition ? `“${condition}”` : 'always'} ${reverse ? '↩' : '→'} ${name(to)}${does ? ` (${does})` : ''}`)
+      setSim({ activeEdgeId: e.id, reverse })
       await sleep(1100)
-      setSim({ takenEdges: [...sim().takenEdges, e.id], activeEdgeId: null })
-      queue.push(e.target)
+      setSim({ takenEdges: [...sim().takenEdges, e.id], activeEdgeId: null, reverse: false })
+      queue.push(to)
     }
   }
 

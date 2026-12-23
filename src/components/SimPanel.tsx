@@ -52,7 +52,7 @@ export default function SimPanel() {
       {asking && (
         <div className="ask">
           <span>
-            {name(asking.source)} → {name(asking.target)}: does “<b>{asking.data?.condition}</b>” hold?
+            {sim.reverse ? `${name(asking.target)} ↩ ${name(asking.source)}` : `${name(asking.source)} → ${name(asking.target)}`}: does “<b>{asking.data?.condition}</b>” hold?
           </span>
           <button className="small primary" onClick={() => answerCondition(true)}>
             Yes

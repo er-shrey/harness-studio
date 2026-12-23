@@ -832,3 +832,122 @@ label.inline input {
     display: none;
   }
 }
+
+/* Link labels: what the link does, with its condition underneath */
+.edge-label:has(.edge-label__does) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: 10px;
+  padding: 3px 9px;
+  line-height: 1.3;
+}
+.edge-label__does {
+  font-weight: 600;
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.edge-label__when {
+  font-size: 10px;
+  color: var(--muted);
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.edge-label__dir {
+  color: var(--primary);
+  font-weight: 700;
+}
+
+/* Model tag and standalone badge on the node */
+.skill-node__name {
+  flex: 1;
+  min-width: 0;
+}
+.skill-node__model {
+  flex: none;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 0 5px;
+}
+.skill-node__model--custom {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.chip--standalone {
+  color: var(--primary);
+  border-color: color-mix(in srgb, var(--primary) 40%, transparent);
+}
+
+/* Link inspector */
+.link-ends .link-arrow {
+  color: var(--primary);
+  font-weight: 700;
+  padding: 0 4px;
+}
+.segmented {
+  display: flex;
+  gap: 0;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.segmented > button[role='radio'] {
+  border-radius: 0;
+  flex: 1;
+}
+.segmented > button[role='radio']:first-child {
+  border-radius: 8px 0 0 8px;
+}
+.segmented > button[role='radio']:nth-child(2) {
+  border-radius: 0 8px 8px 0;
+  margin-left: -1px;
+}
+.segmented > button.on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+.segmented .swap {
+  margin-left: 8px;
+}
+label.inline.standalone-toggle {
+  align-items: flex-start;
+  margin: -4px 0 14px;
+  font-size: 13px;
+}
+.standalone-toggle input {
+  margin-top: 2px !important;
+}
+.standalone-toggle .hint {
+  display: block;
+}
+
+/* Export: pick which SKILL.md to preview */
+.file-list button.link {
+  text-align: left;
+  word-break: break-all;
+  padding: 0;
+}
+.file-list button.link.on {
+  color: var(--primary);
+  font-weight: 600;
+}
+.preview-pick {
+  max-width: 60%;
+}
+
+/* The arrowhead ends where the target dot sits, so keep that dot out of the way
+   until it's needed: on hover, or while a link is being dragged. */
+.react-flow__handle.target {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.skill-node:hover .react-flow__handle.target,
+.react-flow__handle.target.connectingto,
+.react-flow:has(.react-flow__connectionline) .react-flow__handle.target {
+  opacity: 1;
+}

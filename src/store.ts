@@ -7,7 +7,8 @@ import {
   type EdgeChange,
   type NodeChange,
 } from '@xyflow/react'
-import type { Attachment, Connector, FlowEdge, Project, SkillData, SkillNode } from './types'
+import type { Attachment, Connector, FlowEdge, FlowEdgeData, Project, SkillData, SkillNode } from './types'
+import { DEFAULT_MODEL } from './models'
 import { layout } from './importer'
 
 export const uid = () => crypto.randomUUID().slice(0, 8)
@@ -26,6 +27,8 @@ export type SimState = {
   skippedEdges: string[]
   /** Edge waiting on a yes/no answer in "ask" mode. */
   askingEdgeId: string | null
+  /** The active or asking edge is a two-way link being walked from its target back to its source. */
+  reverse: boolean
   log: string[]
 }
 
@@ -38,6 +41,7 @@ const idleSim: SimState = {
   takenEdges: [],
   skippedEdges: [],
   askingEdgeId: null,
+  reverse: false,
   log: [],
 }
 
@@ -58,7 +62,8 @@ type State = Omit<Project, 'version'> & {
   detachConnector: (nodeId: string, connectorId: string) => void
   upsertConnector: (connector: Connector, previousId?: string) => void
   removeConnector: (id: string) => void
-  updateEdge: (id: string, condition: string) => void
+  updateEdge: (id: string, patch: Partial<Pick<FlowEdgeData, 'condition' | 'label' | 'twoWay'>>) => void
+  reverseEdge: (id: string) => void
   deleteSelection: () => void
   select: (s: Selection) => void
   setMeta: (patch: { name?: string; description?: string }) => void
@@ -103,7 +108,7 @@ export const useStore = create<State>()((set, get) => ({
       id,
       type: 'skill',
       position: position ?? { x: 80 + (n % 4) * 260, y: 80 + Math.floor(n / 4) * 180 },
-      data: { name, description: '', instructions: '', attachments: [], connectorIds: [] },
+      data: { name, description: '', instructions: '', attachments: [], connectorIds: [], model: DEFAULT_MODEL },
     }
     set({ nodes: [...get().nodes, node], selection: { kind: 'node', id } })
     return id
@@ -172,9 +177,18 @@ export const useStore = create<State>()((set, get) => ({
       })),
     })
   },
-  updateEdge: (id, condition) =>
-    // Writing a condition turns an imported "uses" link into a real routing link.
-    set({ edges: get().edges.map((e) => (e.id === id ? { ...e, data: { ...e.data, condition, kind: undefined } } : e)) }),
+  updateEdge: (id, patch) =>
+    set({
+      edges: get().edges.map((e) => {
+        if (e.id !== id) return e
+        const data = { condition: '', ...e.data, ...patch }
+        // Writing a condition turns an imported "uses" link into a real routing link.
+        if (patch.condition !== undefined) delete data.kind
+        return { ...e, data }
+      }),
+    }),
+  reverseEdge: (id) =>
+    set({ edges: get().edges.map((e) => (e.id === id ? { ...e, source: e.target, target: e.source } : e)) }),
   deleteSelection: () => {
     const s = get().selection
     if (!s) return

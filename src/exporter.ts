@@ -2,6 +2,7 @@ import JSZip from 'jszip'
 import yaml from 'js-yaml'
 import type { Connector, FlowEdge, Project, SkillNode } from './types'
 import { missingConnectors } from './connectors'
+import { MODELS, modelOf } from './models'
 
 export const slug = (s: string) =>
   s
@@ -45,9 +46,9 @@ function mermaid(nodes: SkillNode[], edges: FlowEdge[]): string {
   const lines = ['flowchart LR']
   for (const n of nodes) lines.push(`  ${key.get(n.id)}["${mermaidLabel(n.data.name)}"]`)
   for (const e of edges) {
-    const c = e.data?.condition?.trim()
-    const arrow = e.data?.kind === 'ref' ? '-.->' : '-->'
-    lines.push(`  ${key.get(e.source)} ${arrow}${c ? `|"${mermaidLabel(c)}"|` : ''} ${key.get(e.target)}`)
+    const text = [e.data?.label?.trim(), e.data?.condition?.trim()].filter(Boolean).join(' · ')
+    const arrow = e.data?.kind === 'ref' ? '-.->' : e.data?.twoWay ? '<-->' : '-->'
+    lines.push(`  ${key.get(e.source)} ${arrow}${text ? `|"${mermaidLabel(text)}"|` : ''} ${key.get(e.target)}`)
   }
   return lines.join('\n')
 }
@@ -58,12 +59,67 @@ export function usedConnectors(p: Project): Connector[] {
   return [...ids].map((id) => p.connectors[id]).filter(Boolean)
 }
 
+/**
+ * Folder names for skills marked standalone. Each is the skill's slug, with a number added
+ * when it would clash with the workflow's own folder or another standalone skill.
+ */
+export function standaloneSlugs(p: Project): Map<string, string> {
+  const taken = new Set([slug(p.name)])
+  const out = new Map<string, string>()
+  for (const n of orderNodes(p.nodes, p.edges)) {
+    if (!n.data.standalone) continue
+    const base = slug(n.data.name)
+    let s = base
+    for (let i = 2; taken.has(s); i++) s = `${base}-${i}`
+    taken.add(s)
+    out.set(n.id, s)
+  }
+  return out
+}
+
+const modelLine = (n: SkillNode) => {
+  const m = modelOf(n.data)
+  return `**Model:** ${m.label} (\`${m.id}\`)`
+}
+
+/** A skill marked standalone, as its own SKILL.md that runs without the rest of the workflow. */
+export function buildStandaloneSkillMd(p: Project, n: SkillNode): string {
+  const own = standaloneSlugs(p).get(n.id) ?? slug(n.data.name)
+  const d = n.data
+  const step = orderNodes(p.nodes, p.edges).findIndex((x) => x.id === n.id) + 1
+  const description = (d.description || `${d.name}, a step of the ${p.name} workflow`).replace(/\n/g, ' ')
+  const out: string[] = ['---', `name: ${own}`, `description: ${JSON.stringify(description)}`, `model: ${modelOf(d).id}`, '---', '']
+  out.push(`# ${d.name}`, '')
+  if (d.description) out.push(d.description, '')
+  const connectors = d.connectorIds.map((c) => p.connectors[c]).filter(Boolean)
+  if (connectors.length) {
+    out.push('## Before you start: required MCP connectors', '')
+    for (const c of connectors) out.push(`- **${c.label}** (\`${c.id}\`)`)
+    out.push('', 'If one of these is not connected, stop and tell the user which one is missing.', '')
+  }
+  out.push('## Instructions', '', d.instructions.trim() || '_No instructions written yet._', '')
+  if (d.attachments.length) {
+    out.push('## References', '', 'Load these only when you need them.', '')
+    for (const a of d.attachments) out.push(`- [\`${a.name}\`](references/${a.name})`)
+    out.push('')
+  }
+  out.push(
+    '## Part of a workflow',
+    '',
+    `This is Step ${step} of the **${p.name}** workflow (\`/${slug(p.name)}\`). Run on its own, it does only this step: ` +
+      'it does not hand off to the next steps. When you finish, report what you found.',
+    '',
+  )
+  return out.join('\n')
+}
+
 export function buildSkillMd(p: Project): string {
   const nodes = orderNodes(p.nodes, p.edges)
   const step = new Map(nodes.map((n, i) => [n.id, i + 1]))
   const name = slug(p.name)
   const description = (p.description || `Workflow: ${nodes.map((n) => n.data.name).join(' → ')}`).replace(/\n/g, ' ')
   const connectors = usedConnectors(p)
+  const ownSkills = standaloneSlugs(p)
 
   const out: string[] = []
   out.push('---', `name: ${name}`, `description: ${JSON.stringify(description)}`, '---', '')
@@ -90,6 +146,9 @@ export function buildSkillMd(p: Project): string {
     'Continue to every step whose condition holds; a step marked *always* runs unconditionally.',
     'If no condition holds, the flow ends there. Say which conditions you checked and why none matched.',
     'Load a step\'s reference files only when you reach that step.',
+    `Each step names the **Model** it runs on. When that is not the model you are running on, hand the step to a subagent on that model (the Agent tool's \`model\` parameter: ${MODELS.map((m) => `\`${m.alias}\``).join(', ')}) with the step's instructions and what earlier steps found, then carry on from its result.`,
+    'A link marked ⇄ is two-way: from either end you may go to the other when its condition holds. Do not go back to a step that already ran unless the condition says so (for example, fixes were requested).',
+    'Text in *italics* after a link says what it hands over.',
     '',
   )
 
@@ -99,6 +158,9 @@ export function buildSkillMd(p: Project): string {
     out.push(`### Step ${step.get(n.id)}: ${d.name}`, '')
     if (d.description) out.push(`*${d.description}*`, '')
     out.push(d.instructions.trim() || '_No instructions written yet._', '')
+    out.push(modelLine(n), '')
+    const own = ownSkills.get(n.id)
+    if (own) out.push(`**Standalone skill:** also available on its own as \`/${own}\``, '')
     if (d.attachments.length) {
       out.push('**References for this step:**', '')
       for (const a of d.attachments) out.push(`- [\`${a.name}\`](${refPath(n, a.name)})`)
@@ -116,16 +178,27 @@ export function buildSkillMd(p: Project): string {
       }
       out.push('')
     }
-    const outs = p.edges.filter((e) => e.source === n.id && e.data?.kind !== 'ref')
+    // Outgoing links, then two-way links seen from their far end (marked "back", skipped on re-import).
+    const outs = [
+      ...p.edges.filter((e) => e.source === n.id && e.data?.kind !== 'ref').map((e) => ({ e, to: e.target, back: false })),
+      ...p.edges
+        .filter((e) => e.target === n.id && e.data?.twoWay && e.data?.kind !== 'ref')
+        .map((e) => ({ e, to: e.source, back: true })),
+    ]
     out.push('**Next:**', '')
     if (!outs.length) out.push('- This is a final step. Summarise what the workflow did.')
-    for (const e of outs) {
-      const t = nodes.find((x) => x.id === e.target)
+    for (const { e, to, back } of outs) {
+      const t = nodes.find((x) => x.id === to)
       if (!t) continue
       const c = e.data?.condition?.trim()
-      out.push(`- ${c ? `If ${c}` : '*Always*'} → Step ${step.get(t.id)} (${t.data.name})`)
+      const does = e.data?.label?.trim()
+      out.push(
+        `- ${c ? `If ${c}` : '*Always*'} ${e.data?.twoWay ? '⇄' : '→'} Step ${step.get(t.id)} (${t.data.name})` +
+          (does ? ` · *${does}*` : '') +
+          (back ? ' · back over the two-way link' : ''),
+      )
     }
-    if (outs.length && outs.every((e) => e.data?.condition?.trim())) out.push('- Otherwise → stop here.')
+    if (outs.length && outs.every(({ e }) => e.data?.condition?.trim())) out.push('- Otherwise → stop here.')
     out.push('')
   }
 
@@ -190,23 +263,43 @@ export function exportWarnings(p: Project): string[] {
   const connected = new Set(p.edges.flatMap((e) => [e.source, e.target]))
   if (p.nodes.length > 1)
     for (const n of p.nodes) if (!connected.has(n.id)) w.push(`“${n.data.name}” is not linked to anything.`)
+  for (const [id, own] of standaloneSlugs(p)) {
+    const n = p.nodes.find((x) => x.id === id)!
+    if (own !== slug(n.data.name)) w.push(`“${n.data.name}” exports as /${own} because its name clashes with another skill.`)
+  }
   for (const c of usedConnectors(p))
     if (Object.values({ ...c.env, ...c.headers }).some((v) => /^<.*>$/.test(v)) || /^<.*>$/.test(c.command ?? ''))
       w.push(`Connector “${c.label}” still has placeholder values.`)
   return w
 }
 
-export async function buildBundle(p: Project): Promise<Blob> {
-  const zip = new JSZip()
-  const root = zip.folder(slug(p.name))!
-  root.file('SKILL.md', buildSkillMd(p))
-  for (const n of p.nodes) for (const a of n.data.attachments) root.file(refPath(n, a.name), a.content)
+export type BundleFile = { path: string; content: string }
+
+/**
+ * Everything in the export: the workflow skill folder, then one folder per standalone skill
+ * next to it, so unzipping into a skills directory installs them all.
+ */
+export function bundleFiles(p: Project): BundleFile[] {
+  const root = slug(p.name)
+  const files: BundleFile[] = [{ path: `${root}/SKILL.md`, content: buildSkillMd(p) }]
+  for (const n of p.nodes) for (const a of n.data.attachments) files.push({ path: `${root}/${refPath(n, a.name)}`, content: a.content })
   const connectors = usedConnectors(p)
   if (connectors.length) {
-    root.file('.mcp.json', buildMcpJson(connectors))
-    root.file('connectors.yaml', buildConnectorsYaml(connectors))
+    files.push({ path: `${root}/.mcp.json`, content: buildMcpJson(connectors) })
+    files.push({ path: `${root}/connectors.yaml`, content: buildConnectorsYaml(connectors) })
   }
-  root.file('harness.json', JSON.stringify(p, null, 2))
+  files.push({ path: `${root}/harness.json`, content: JSON.stringify(p, null, 2) })
+  for (const [id, own] of standaloneSlugs(p)) {
+    const n = p.nodes.find((x) => x.id === id)!
+    files.push({ path: `${own}/SKILL.md`, content: buildStandaloneSkillMd(p, n) })
+    for (const a of n.data.attachments) files.push({ path: `${own}/references/${a.name}`, content: a.content })
+  }
+  return files
+}
+
+export async function buildBundle(p: Project): Promise<Blob> {
+  const zip = new JSZip()
+  for (const f of bundleFiles(p)) zip.file(f.path, f.content)
   return zip.generateAsync({ type: 'blob' })
 }
 

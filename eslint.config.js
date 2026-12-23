@@ -5,7 +5,7 @@ import reactRefresh from 'eslint-plugin-react-refresh'
 import tseslint from 'typescript-eslint'
 
 export default tseslint.config(
-  { ignores: ['dist'] },
+  { ignores: ['dist', 'release'] },
   {
     extends: [js.configs.recommended, ...tseslint.configs.recommended],
     files: ['**/*.{ts,tsx}'],
@@ -25,4 +25,10 @@ export default tseslint.config(
       ],
     },
   },
+  {
+    extends: [js.configs.recommended],
+    files: ['electron/**/*.cjs', 'scripts/**/*.mjs'],
+    languageOptions: { ecmaVersion: 2022, globals: globals.node, sourceType: 'module' },
+  },
+  { files: ['electron/**/*.cjs'], languageOptions: { sourceType: 'commonjs' } },
 )

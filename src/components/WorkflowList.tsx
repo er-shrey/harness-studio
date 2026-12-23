@@ -102,7 +102,7 @@ export default function WorkflowList({ onError }: { onError: (message: string) =
             ? `Couldn't save: ${error}`
             : status === 'saving'
               ? 'Saving…'
-              : 'All changes saved in this browser'}
+              : `All changes saved ${navigator.userAgent.includes('Electron') ? 'on this computer' : 'in this browser'}`}
       </footer>
     </nav>
   )

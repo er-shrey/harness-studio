@@ -19,6 +19,10 @@ export type SkillData = {
   origin?: 'skill' | 'agent' | 'command' | 'step'
   /** File the node was imported from, relative to the imported folder. */
   sourcePath?: string
+  /** Model id this step runs on (see models.ts). Missing means the default model. */
+  model?: string
+  /** Also export this skill as its own SKILL.md so it can be run on its own. */
+  standalone?: boolean
 }
 
 export type SkillNode = Node<SkillData, 'skill'>
@@ -33,6 +37,10 @@ export type FlowEdgeData = {
   kind?: 'ref'
   /** The line the link was found on, kept as a tooltip. */
   note?: string
+  /** What the link does or hands over, e.g. "passes the PR link". Shown on the arrow. */
+  label?: string
+  /** A two-way link: either end may hand off to the other. */
+  twoWay?: boolean
 }
 
 export type FlowEdge = Edge<FlowEdgeData, 'condition'>

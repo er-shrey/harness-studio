@@ -27,7 +27,7 @@ import { canPickDirectory, pickDirectory, readFileList, readZip, type ReadResult
 
 const nodeTypes = { skill: SkillNodeView }
 const edgeTypes = { condition: ConditionEdge }
-const arrow = { type: MarkerType.ArrowClosed, width: 18, height: 18 }
+const arrow = { type: MarkerType.ArrowClosed, width: 20, height: 20 }
 
 function parseProject(text: string): Project {
   const p = JSON.parse(text) as Project
@@ -56,7 +56,25 @@ function Studio() {
     if (currentId) setTimeout(() => fitView({ padding: 0.2, minZoom: 0.1, maxZoom: 1 }), 50)
   }, [currentId, fitView])
 
-  const shownEdges = useMemo(() => edges.map((e) => ({ ...e, markerEnd: arrow })), [edges])
+  const selection = useStore((s) => s.selection)
+  const sim = useStore((s) => s.sim)
+  // Arrowheads take the colour of their line: selected, running, taken or plain.
+  const shownEdges = useMemo(
+    () =>
+      edges.map((e) => {
+        const color =
+          sim.activeEdgeId === e.id || sim.askingEdgeId === e.id
+            ? 'var(--active)'
+            : sim.takenEdges.includes(e.id)
+              ? 'var(--taken)'
+              : selection?.kind === 'edge' && selection.id === e.id
+                ? 'var(--primary)'
+                : undefined
+        const marker = color ? { ...arrow, color } : arrow
+        return { ...e, markerEnd: marker, markerStart: e.data?.twoWay ? marker : undefined }
+      }),
+    [edges, selection, sim.activeEdgeId, sim.askingEdgeId, sim.takenEdges],
+  )
   const closeDialog = useCallback(() => setDialog(null), [])
 
   // One delete path for keys, buttons and the canvas ✕, so the store's selection is the source of truth.

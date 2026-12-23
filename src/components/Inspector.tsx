@@ -3,6 +3,8 @@ import { confirmDelete, useStore } from '../store'
 import { isNameTaken, useWorkflows } from '../workflows'
 import { missingConnectors } from '../connectors'
 import type { SkillNode } from '../types'
+import { MODELS, modelOf } from '../models'
+import { slug } from '../exporter'
 
 const readFiles = (files: FileList) =>
   Promise.all([...files].map(async (f) => ({ name: f.name, content: await f.text() })))
@@ -44,7 +46,7 @@ function ProjectInspector({ onOpenConnectors }: { onOpenConnectors: (id?: string
             <b>Add skill</b> in the toolbar, or double-click the canvas.
           </li>
           <li>Drag from a skill's right dot to another skill to link them.</li>
-          <li>Click a link's label to set its condition.</li>
+          <li>Click a link's label to say what it does, set its condition, or make it two-way.</li>
           <li>Select a skill to add instructions, attach .md / .yaml files, and attach connectors.</li>
           <li>
             <b>Simulate</b> walks the flow and asks you to decide each condition.
@@ -86,6 +88,37 @@ function NodeInspector({ node, onOpenConnectors }: { node: SkillNode; onOpenConn
       <label>
         Description
         <input value={d.description} onChange={(e) => updateSkill(node.id, { description: e.target.value })} />
+      </label>
+      <label>
+        Model <span className="hint">runs this step</span>
+        <select value={modelOf(d).id} onChange={(e) => updateSkill(node.id, { model: e.target.value })}>
+          {MODELS.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+              {m.hint ? ` (${m.hint})` : ''}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="inline standalone-toggle">
+        <input
+          type="checkbox"
+          checked={!!d.standalone}
+          onChange={(e) => updateSkill(node.id, { standalone: e.target.checked })}
+        />
+        <span>
+          Also export as its own skill
+          <span className="hint">
+            {' '}
+            {d.standalone ? (
+              <>
+                runs alone as <code>/{slug(d.name)}</code>
+              </>
+            ) : (
+              'adds a separate SKILL.md you can run on its own'
+            )}
+          </span>
+        </span>
       </label>
       <label>
         Instructions <span className="hint">what Claude does at this step</span>
@@ -194,7 +227,9 @@ function EdgeInspector({ id }: { id: string }) {
   const edge = useStore((s) => s.edges.find((e) => e.id === id))!
   const nodes = useStore((s) => s.nodes)
   const updateEdge = useStore((s) => s.updateEdge)
+  const reverseEdge = useStore((s) => s.reverseEdge)
   const name = (nid: string) => nodes.find((n) => n.id === nid)?.data.name ?? '?'
+  const twoWay = !!edge.data?.twoWay
   return (
     <div className="inspector">
       <div className="row inspector-head">
@@ -204,17 +239,43 @@ function EdgeInspector({ id }: { id: string }) {
           Delete link
         </button>
       </div>
-      <p>
-        <b>{name(edge.source)}</b> → <b>{name(edge.target)}</b>
+      <p className="link-ends">
+        <b>{name(edge.source)}</b> <span className="link-arrow">{twoWay ? '⇄' : '→'}</span> <b>{name(edge.target)}</b>
       </p>
+      <div className="segmented" role="radiogroup" aria-label="Direction">
+        <button role="radio" aria-checked={!twoWay} className={!twoWay ? 'on' : ''} onClick={() => updateEdge(id, { twoWay: false })}>
+          → One-way
+        </button>
+        <button role="radio" aria-checked={twoWay} className={twoWay ? 'on' : ''} onClick={() => updateEdge(id, { twoWay: true })}>
+          ⇄ Two-way
+        </button>
+        {!twoWay && (
+          <button className="small swap" onClick={() => reverseEdge(id)} title="Swap direction">
+            ⇆ Swap
+          </button>
+        )}
+      </div>
+      <p className="muted">
+        {twoWay
+          ? `Either skill can hand off to the other, e.g. a review that goes back for fixes.`
+          : `${name(edge.source)} hands off to ${name(edge.target)}.`}
+      </p>
+      <label>
+        What it does <span className="hint">shown on the arrow</span>
+        <input
+          autoFocus
+          placeholder="e.g. passes the PR link"
+          value={edge.data?.label ?? ''}
+          onChange={(e) => updateEdge(id, { label: e.target.value })}
+        />
+      </label>
       <label>
         Continue only if…
         <textarea
-          autoFocus
           rows={4}
           placeholder="e.g. the message links a pull request and tags me"
           value={edge.data?.condition ?? ''}
-          onChange={(e) => updateEdge(id, e.target.value)}
+          onChange={(e) => updateEdge(id, { condition: e.target.value })}
         />
       </label>
       <p className="muted">
